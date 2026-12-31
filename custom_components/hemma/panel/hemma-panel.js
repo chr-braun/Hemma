@@ -13269,6 +13269,7 @@ class HemmaPanel extends HTMLElement {
       this._tapEdits = {};
       this._themeEdit = undefined;
       this._hazEdit = undefined;
+      this._hazIgnEdit = undefined;
       this._hazRepEdit = undefined;
       this._startEdit = undefined;
       this._clean = this._print();
@@ -13762,14 +13763,17 @@ class HemmaPanel extends HTMLElement {
         try { await this._hass.callWS({ type: "hemma/home/set_entity", entity_id: eid, options: { tap } }); }
         catch (e) { tapLeft[eid] = tap; tapErr = e; }
       }
-      if (this._hazEdit || this._hazRepEdit !== undefined) {
+      if (this._hazEdit || this._hazIgnEdit || this._hazRepEdit !== undefined) {
         try {
           const phones = this._hazEdit ? [...this._hazEdit] : ((this._haz && this._haz.selected) || []);
           const req = { type: "hemma/hazard/set", phones };
+          if (this._hazIgnEdit) req.ignore = [...this._hazIgnEdit];
           if (this._hazRepEdit !== undefined) req.repeat = this._hazRepEdit;
           const r = await this._hass.callWS(req);
-          this._haz = Object.assign({}, this._haz, { selected: (r && r.selected) || phones, repeat: !!(r && r.repeat) });
+          const prevIgnore = (this._haz && this._haz.ignore) || [];
+          this._haz = Object.assign({}, this._haz, { selected: (r && r.selected) || phones, ignore: r && r.ignore !== undefined ? r.ignore : prevIgnore, repeat: !!(r && r.repeat) });
           this._hazEdit = undefined;
+          this._hazIgnEdit = undefined;
           this._hazRepEdit = undefined;
         } catch (e) { tapErr = tapErr || e; }
       }
@@ -13782,10 +13786,11 @@ class HemmaPanel extends HTMLElement {
         try { await this._startSet(this._startEdit); this._haStart = this._startEdit; this._startEdit = undefined; }
         catch (e) { tapErr = tapErr || e; }
       }
-      const themeLeft = this._themeEdit, startLeft = this._startEdit, hazLeft = this._hazEdit, hazRepLeft = this._hazRepEdit;
+      const themeLeft = this._themeEdit, startLeft = this._startEdit, hazLeft = this._hazEdit, hazIgnLeft = this._hazIgnEdit, hazRepLeft = this._hazRepEdit;
       this._tapEdits = {};
       this._themeEdit = undefined;
       this._hazEdit = undefined;
+      this._hazIgnEdit = undefined;
       this._hazRepEdit = undefined;
       this._startEdit = undefined;
       this._clean = this._print();
@@ -13793,6 +13798,7 @@ class HemmaPanel extends HTMLElement {
       this._themeEdit = themeLeft;
       this._startEdit = startLeft;
       this._hazEdit = hazLeft;
+      this._hazIgnEdit = hazIgnLeft;
       this._hazRepEdit = hazRepLeft;
       this._resetUndo(true);
       this._markDirty();
@@ -14032,7 +14038,7 @@ class HemmaPanel extends HTMLElement {
     const p = this._pair;
     return stable([s.compact, s.scaffold, s.extras, s.chrome,
       p && p.safe !== false
-        ? [p.mobile.compact, p.mobile.chrome, p.mobile.scaffold] : null, this._tapEdits || {}, this._themeEdit == null ? null : this._themeEdit, this._startEdit == null ? null : this._startEdit, this._hazEdit ? [...this._hazEdit].sort() : null, this._hazRepEdit === undefined ? null : this._hazRepEdit]);
+        ? [p.mobile.compact, p.mobile.chrome, p.mobile.scaffold] : null, this._tapEdits || {}, this._themeEdit == null ? null : this._themeEdit, this._startEdit == null ? null : this._startEdit, this._hazEdit ? [...this._hazEdit].sort() : null, this._hazIgnEdit ? [...this._hazIgnEdit].sort() : null, this._hazRepEdit === undefined ? null : this._hazRepEdit]);
   }
 
   _replacementFor(old, name, room) {
@@ -14089,6 +14095,7 @@ class HemmaPanel extends HTMLElement {
       h: this._themeEdit,
       st: this._startEdit,
       hz: this._hazEdit ? [...this._hazEdit] : undefined,
+      hzi: this._hazIgnEdit ? [...this._hazIgnEdit] : undefined,
       hzr: this._hazRepEdit,
     };
   }
@@ -14200,6 +14207,7 @@ class HemmaPanel extends HTMLElement {
     this._themeEdit = snap.h;
     this._startEdit = snap.st;
     this._hazEdit = snap.hz ? new Set(snap.hz) : undefined;
+    this._hazIgnEdit = snap.hzi ? new Set(snap.hzi) : undefined;
     this._hazRepEdit = snap.hzr;
     this._room = Math.max(0, Math.min(this._room, s.compact.rooms.length - 1));
     const now = s.compact.rooms[this._room];
@@ -16032,6 +16040,40 @@ class HemmaPanel extends HTMLElement {
             rr.append(rl, rsw); box.appendChild(rr);
             const rh = document.createElement("div"); rh.className = "hint"; rh.textContent = _sx("Repeats the alert every 2 minutes for up to an hour, until someone taps Seen.");
             box.appendChild(rh);
+            const sensors = this._haz && Array.isArray(this._haz.sensors) ? this._haz.sensors : [];
+            if (sensors.length) {
+              const ign = () => (this._hazIgnEdit ? this._hazIgnEdit : new Set((this._haz && this._haz.ignore) || []));
+              const nIgn = sensors.filter((s) => ign().has(s.entity_id)).length;
+              const sr = document.createElement("div"); sr.className = "row";
+              const sl = document.createElement("label"); sl.textContent = _sx("Sensors That Alert");
+              const sb = document.createElement("button"); sb.type = "button";
+              sb.textContent = _sx("{n} of {total}", { n: sensors.length - nIgn, total: sensors.length });
+              sb.style.cssText = "all:unset;cursor:pointer;color:var(--hemma-color-teal, #00C3D0);font-weight:600";
+              sb.setAttribute("aria-expanded", this._hazSensOpen ? "true" : "false");
+              sb.onclick = () => { this._hazSensOpen = !this._hazSensOpen; paint(); };
+              sr.append(sl, sb); box.appendChild(sr);
+              if (this._hazSensOpen) {
+                sensors.forEach((s) => {
+                  const r = document.createElement("div"); r.className = "row";
+                  const l = document.createElement("label");
+                  l.textContent = s.name + (s.area ? " · " + s.area : "");
+                  const sw = document.createElement("button"); sw.className = "sw"; sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-label", s.name);
+                  sw.setAttribute("aria-checked", ign().has(s.entity_id) ? "false" : "true");
+                  sw.onclick = () => {
+                    const next = new Set(ign());
+                    if (next.has(s.entity_id)) next.delete(s.entity_id); else next.add(s.entity_id);
+                    const was = new Set((this._haz && this._haz.ignore) || []);
+                    this._hazIgnEdit = next.size === was.size && [...next].every((x) => was.has(x)) ? undefined : next;
+                    paint();
+                    this._markDirty();
+                  };
+                  r.append(l, sw); box.appendChild(r);
+                });
+                const sh = document.createElement("div"); sh.className = "hint";
+                sh.textContent = _sx("Turn a sensor off to keep it from alerting phones. It still shows in the notification center.");
+                box.appendChild(sh);
+              }
+            }
             const r = document.createElement("div"); r.className = "row";
             const b = document.createElement("button"); b.type = "button"; b.textContent = _sx("Send Test Alert");
             b.style.cssText = "all:unset;cursor:pointer;color:var(--hemma-color-teal, #00C3D0);font-weight:600";

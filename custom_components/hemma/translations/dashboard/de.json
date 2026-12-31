@@ -2345,6 +2345,8 @@
 	"studio.hazard_phones_note": "Rauch, Gas, Lecks und die Alarmanlage lösen einen lauten Alarm aus, auch im Lautlosmodus. Bei Manipulation kommt eine normale Mitteilung.",
 	"studio.hazard_repeat": "Wiederholen, bis gesehen",
 	"studio.hazard_repeat_note": "Wiederholt den Alarm alle 2 Minuten, höchstens eine Stunde lang, bis jemand auf „Gesehen“ tippt.",
+	"studio.hazard_sensors": "Melder, die alarmieren",
+	"studio.hazard_sensors_note": "Schalte einen Melder aus, damit er keine Handys alarmiert. In der Mitteilungszentrale erscheint er weiterhin.",
 	"studio.hazard_sent": "Test gesendet",
 	"studio.hazard_test": "Testalarm senden",
 	"network.traffic": "Datenverkehr",

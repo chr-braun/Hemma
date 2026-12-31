@@ -2170,6 +2170,8 @@
   "studio.hazard_phones": "Alarma en teléfonos",
   "studio.hazard_repeat": "Repetir hasta visto",
   "studio.hazard_repeat_note": "Repite la alerta cada 2 minutos durante un máximo de una hora, hasta que alguien toque «Visto».",
+  "studio.hazard_sensors": "Sensores que alertan",
+  "studio.hazard_sensors_note": "Desactiva un sensor para que no alerte a los teléfonos. Seguirá apareciendo en el centro de notificaciones.",
   "studio.hazard_sent": "Prueba enviada",
   "studio.hazard_test": "Enviar alerta de prueba",
   "studio.sky": "Cielo",

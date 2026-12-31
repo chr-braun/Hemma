@@ -93,6 +93,7 @@ class HazardWatch:
         self.hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, 1, STORE_KEY)
         self.phones: list[str] = []
+        self.ignore: list[str] = []
         self.repeat: bool = False
         self.last: dict[str, bool] = {}
         self.open: dict[str, dict[str, Any]] = {}
@@ -104,6 +105,7 @@ class HazardWatch:
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.phones = list(data.get("phones") or [])
+        self.ignore = [x for x in (data.get("ignore") or []) if isinstance(x, str)]
         self.repeat = bool(data.get("repeat"))
         self.last = dict(data.get("last") or {})
         self.open = dict(data.get("open") or {})
@@ -111,7 +113,7 @@ class HazardWatch:
         self._trim()
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"phones": self.phones, "repeat": self.repeat, "last": self.last, "open": self.open, "ended": self.ended}, 1)
+        self._store.async_delay_save(lambda: {"phones": self.phones, "ignore": self.ignore, "repeat": self.repeat, "last": self.last, "open": self.open, "ended": self.ended}, 1)
 
     def _trim(self) -> None:
         horizon = time.time() * 1000 - KEEP_DAYS * 864e5
@@ -135,14 +137,17 @@ class HazardWatch:
 
         return _unsub
 
-    def _where(self, entity_id: str, state) -> str:
+    def _area(self, entity_id: str) -> str:
         ent = er.async_get(self.hass).async_get(entity_id)
         area_id = ent.area_id if ent else None
         if not area_id and ent and ent.device_id:
             dev = dr.async_get(self.hass).async_get(ent.device_id)
             area_id = dev.area_id if dev else None
         area = ar.async_get(self.hass).async_get_area(area_id) if area_id else None
-        return area.name if area else str(state.attributes.get("friendly_name") or entity_id)
+        return area.name if area else ""
+
+    def _where(self, entity_id: str, state) -> str:
+        return self._area(entity_id) or str(state.attributes.get("friendly_name") or entity_id)
 
     def _clock(self, ms: float) -> str:
         t = dt_util.as_local(datetime.fromtimestamp(ms / 1000, tz=dt_util.UTC))
@@ -172,6 +177,8 @@ class HazardWatch:
 
     @callback
     def _alert(self, entity_id: str, ep: dict[str, Any]) -> None:
+        if entity_id in self.ignore:
+            return
         critical = ep["kind"] != "tamper"
         ack = f"{ACK}::{entity_id}::{int(ep['start'])}" if critical and self.repeat else None
         ep["alerted"] = True
@@ -179,6 +186,8 @@ class HazardWatch:
 
     @callback
     def _tick(self, entity_id: str, start: float) -> bool:
+        if entity_id in self.ignore:
+            return False
         ep = self.open.get(entity_id)
         if (
             not self.repeat
@@ -199,6 +208,8 @@ class HazardWatch:
         if not self.repeat:
             return
         for entity_id, ep in self.open.items():
+            if entity_id in self.ignore:
+                continue
             # A sensor that was already on when Hemma first saw it never sent an alert, so there is nothing to repeat.
             if ep.get("alerted") and ep.get("kind") != "tamper" and not ep.get("acked"):
                 self._schedule_repeat(entity_id, ep["start"])
@@ -224,6 +235,8 @@ class HazardWatch:
             return
 
     async def _push(self, entity_id: str, message: str, critical: bool, ack: str | None = None) -> None:
+        if entity_id in self.ignore:
+            return
         tag = "hemma-hazard-" + entity_id.replace(".", "-")
         data: dict[str, Any] = {"tag": tag, "url": "/hemma/home", "clickAction": "/hemma/home", "ttl": 0, "priority": "high"}
         if critical:
@@ -271,7 +284,7 @@ class HazardWatch:
             self._changed()
             if old is not None or was_on is False:
                 self._alert(entity_id, self.open[entity_id])
-                if kind != "tamper" and self.repeat:
+                if kind != "tamper" and self.repeat and entity_id not in self.ignore:
                     self._schedule_repeat(entity_id, start)
         elif not now_on and entity_id in self.open and entity_id not in self._clear:
             # Not tied to was_on: a restart inside the clear window loses the timer after "off" was already stored.
@@ -295,6 +308,20 @@ class HazardWatch:
             self._clear[entity_id] = async_call_later(self.hass, CLEAR_AFTER, _close)
         else:
             self._save()
+
+    def sensor_list(self) -> list[dict[str, str]]:
+        out = []
+        for state in self.hass.states.async_all():
+            kind = _kind(state)
+            if kind is None:
+                continue
+            out.append({
+                "entity_id": state.entity_id,
+                "name": str(state.attributes.get("friendly_name") or state.entity_id),
+                "kind": kind,
+                "area": self._area(state.entity_id),
+            })
+        return sorted(out, key=lambda s: s["name"].lower())
 
     def phone_list(self) -> list[dict[str, str]]:
         out = []
@@ -332,15 +359,23 @@ def ws_subscribe(hass: HomeAssistant, connection, msg: dict) -> None:
 @callback
 def ws_get(hass: HomeAssistant, connection, msg: dict) -> None:
     watch: HazardWatch = hass.data[DATA_KEY]
-    connection.send_result(msg["id"], {"phones": watch.phone_list(), "selected": watch.phones, "repeat": watch.repeat})
+    connection.send_result(msg["id"], {"phones": watch.phone_list(), "selected": watch.phones, "sensors": watch.sensor_list(), "ignore": watch.ignore, "repeat": watch.repeat})
 
 
-@websocket_api.websocket_command({vol.Required("type"): "hemma/hazard/set", vol.Required("phones"): [str], vol.Optional("repeat"): bool})
+@websocket_api.websocket_command({vol.Required("type"): "hemma/hazard/set", vol.Required("phones"): [str], vol.Optional("ignore"): [str], vol.Optional("repeat"): bool})
 @websocket_api.require_admin
 @callback
 def ws_set(hass: HomeAssistant, connection, msg: dict) -> None:
     watch: HazardWatch = hass.data[DATA_KEY]
     watch.phones = [p for p in msg["phones"] if p.startswith("mobile_app_")]
+    if "ignore" in msg:
+        ignore: list[str] = []
+        for entity_id in msg["ignore"]:
+            if isinstance(entity_id, str) and entity_id.startswith(("binary_sensor.", "alarm_control_panel.")) and entity_id not in ignore:
+                ignore.append(entity_id)
+        watch.ignore = ignore
+        for entity_id in watch.ignore:
+            watch._cancel_repeat(entity_id)
     if "repeat" in msg:
         watch.repeat = msg["repeat"]
         if watch.repeat:
@@ -349,7 +384,7 @@ def ws_set(hass: HomeAssistant, connection, msg: dict) -> None:
             for entity_id in list(watch._repeat):
                 watch._cancel_repeat(entity_id)
     watch._save()
-    connection.send_result(msg["id"], {"selected": watch.phones, "repeat": watch.repeat})
+    connection.send_result(msg["id"], {"selected": watch.phones, "ignore": watch.ignore, "repeat": watch.repeat})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hemma/hazard/test", vol.Required("phones"): [str]})

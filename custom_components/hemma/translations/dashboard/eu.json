@@ -2170,6 +2170,8 @@
   "studio.hazard_phones": "Alarma telefonoetan",
   "studio.hazard_repeat": "Errepikatu ikusi arte",
   "studio.hazard_repeat_note": "Abisua 2 minuturo errepikatzen du, gehienez ordu bat arte, norbaitek «Ikusita» sakatzen duen arte.",
+  "studio.hazard_sensors": "Alarmatzen duten sentsoreak",
+  "studio.hazard_sensors_note": "Desaktibatu sentsore bat telefonoak ez alarmatzeko. Jakinarazpen-zentroan ikusten jarraitzen du.",
   "studio.hazard_sent": "Proba bidali da",
   "studio.hazard_test": "Bidali proba-alerta",
   "studio.sky": "Zerua",

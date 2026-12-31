@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 
 from .const import DOMAIN
+from .hazard import DATA_KEY as HAZARD_KEY
 from .home import DATA_KEY as HOME_KEY
 from .native import _load as native_load, _store as native_store
 from .plant_ai import DATA_KEY as PLANT_KEY
@@ -238,6 +239,18 @@ async def follow_renames(hass: HomeAssistant, mapping: dict[str, str]) -> None:
                     tally("plant assessments", hits)
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Hemma: could not move the plant assessments to the new entity IDs")
+
+        watch = hass.data.get(HAZARD_KEY)
+        if watch is not None:
+            try:
+                hits = Counter()
+                nxt = replace(watch.ignore, mapping, hits)
+                if nxt is not watch.ignore:
+                    watch.ignore = nxt
+                    watch._save()
+                    tally("ignored alarm sensors", hits)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Hemma: could not move the ignored alarm sensors to the new entity IDs")
 
     for old, new in mapping.items():
         if places.get(old):
