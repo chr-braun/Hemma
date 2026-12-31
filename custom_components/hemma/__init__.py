@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
 
 from .assets import HemmaAssetsView, move_legacy_photos, register_photo_ws, warm_soft
+from .cleanup import prune_backups
 from .images import HemmaIconsView, HemmaImagesView
 from .templates import HemmaTemplatesView, rebuild_if_stale
 from .scripts_view import panel_view, scripts_view
@@ -192,7 +193,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _restamp(_now) -> None:
         await _sync_script_resources(hass, scripts_dir)
 
-    entry.async_on_unload(async_track_time_interval(hass, _restamp, timedelta(seconds=20)))
+    entry.async_on_unload(async_track_time_interval(hass, _restamp, timedelta(seconds=300)))
     await async_setup_theme(hass)
     await async_setup_helpers(hass, entry)
     await async_setup_template_refresh(hass, entry)
@@ -223,9 +224,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         register_photo_ws(hass)
 
         async def _warm() -> None:
-            await hass.async_add_executor_job(
-                warm_soft, hass.config.path("hemma_cache"), hass.config.path(ASSETS_DIR), hass.config.path(PHOTOS_DIR)
-            )
+            try:
+                await hass.async_add_executor_job(
+                    warm_soft, hass.config.path("hemma_cache"), hass.config.path(ASSETS_DIR), hass.config.path(PHOTOS_DIR)
+                )
+            except Exception:  # noqa: BLE001 - warming must never block setup
+                _LOGGER.exception("Hemma: could not soften room photos")
+            try:
+                removed = await hass.async_add_executor_job(prune_backups, hass.config.config_dir)
+                if removed:
+                    _LOGGER.info("Hemma: removed %d old backup(s)", removed)
+            except Exception:  # noqa: BLE001 - pruning must never block setup
+                _LOGGER.exception("Hemma: could not prune old backups")
 
         hass.async_create_background_task(_warm(), "hemma_warm_soft")
         hass.http.register_view(HemmaImagesView())

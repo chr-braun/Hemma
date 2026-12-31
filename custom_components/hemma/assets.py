@@ -97,12 +97,22 @@ def warm_soft(cache_root: str, shipped: str, user: str) -> None:
             if base == user and _is_retired(full):
                 continue
             names[name] = full
+    kept: set[str] = set()
+    failed = False
     for prefix in SOFT:
         for name, src in names.items():
             try:
-                _soft_file(cache_root, prefix, name, src)
+                path = _soft_file(cache_root, prefix, name, src)
             except Exception:  # noqa: BLE001
+                failed = True
                 _LOGGER.exception("Could not soften %s", src)
+            else:
+                if path is not None:
+                    kept.add(path)
+    if not failed:
+        from .cleanup import prune_soft
+
+        prune_soft(cache_root, kept)
 
 
 def _under(base: str, rel: str) -> str | None:
